@@ -30,6 +30,8 @@ interface EnterpriseAccount {
   maxWorkspaces: number;
   workspaceCount: number;
   workspaces: EnterpriseWorkspace[];
+  pooled?: boolean;
+  poolBalance?: number;
   metadata: { webhookUrl?: string } | null;
 }
 
@@ -66,7 +68,9 @@ export default class EnterpriseStatus extends AuthenticatedCommand {
     keyValue({
       "Account ID": colors.dim(account.id),
       Workspaces: `${account.workspaceCount} / ${account.maxWorkspaces}`,
-      "Credits (all workspaces)": formatCredits(totalCredits),
+      ...(account.pooled
+        ? { "Credits (shared pool)": formatCredits(Number(account.poolBalance ?? 0)) }
+        : { "Credits (all workspaces)": formatCredits(totalCredits) }),
       "Enterprise Webhook":
         account.metadata?.webhookUrl || colors.dim("not configured"),
     });

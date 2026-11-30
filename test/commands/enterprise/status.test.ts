@@ -64,6 +64,16 @@ describe("sendly enterprise status", () => {
     setOutputFormat("human");
   });
 
+  it("shows the shared pool once instead of adding up workspace balances in pooled mode", async () => {
+    mockFetch.mockResolvedValueOnce(respond(200, { ...ACCOUNT, pooled: true, poolBalance: 9000 }));
+
+    const run = await runCommand(EnterpriseStatus, []);
+
+    expect(run.stdout).toContain("Credits (shared pool)");
+    expect(run.stdout).toContain("9,000");
+    expect(run.stdout).not.toContain("Credits (all workspaces)");
+  });
+
   afterEach(() => {
     setOutputFormat("human");
   });
