@@ -19,12 +19,12 @@ import {
 
 export default class CallsCreate extends AuthenticatedCommand {
   static description =
-    "Place a phone call that one of your AI agents handles (a sendly or custom_llm agent; sip and websocket agents answer incoming calls only). US and Canadian numbers only; needs a live API key with calls:write and a voice-enabled number";
+    "Place a phone call that one of your AI agents handles (a sendly or custom_llm agent; sip and websocket agents answer incoming calls only). US and Canadian numbers only; needs a live API key with calls:write, a voice-enabled number, and your attestation that the person agreed to be called (--consent-type and --consent-captured-at)";
 
   static examples = [
-    "<%= config.bin %> calls create --to +15125550123 --agent 3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b",
-    '<%= config.bin %> calls create --to +15125550123 --agent 3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b --from +15555550188 --context "Confirm the 3pm appointment on Tuesday"',
-    "<%= config.bin %> calls create --to +15125550123 --agent 3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b --metadata crmId=lead_8812 --metadata source=cli",
+    "<%= config.bin %> calls create --to +15125550123 --agent 3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b --consent-type prior_express --consent-captured-at 2026-11-02T15:04:05Z",
+    '<%= config.bin %> calls create --to +15125550123 --agent 3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b --consent-type prior_express_written --consent-captured-at 2026-11-02T15:04:05Z --consent-source "Booking form" --from +15555550188 --context "Confirm the 3pm appointment on Tuesday"',
+    "<%= config.bin %> calls create --to +15125550123 --agent 3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b --consent-type prior_express --consent-captured-at 2026-11-02T15:04:05Z --metadata crmId=lead_8812 --metadata source=cli",
   ];
 
   static flags = {
@@ -36,6 +36,21 @@ export default class CallsCreate extends AuthenticatedCommand {
     agent: Flags.string({
       description: "Id of the AI agent that talks on the call",
       required: true,
+    }),
+    "consent-type": Flags.string({
+      description:
+        "Consent the person gave to be called by an AI agent: prior_express_written (written, which telemarketing calls need) or prior_express",
+      options: ["prior_express_written", "prior_express"],
+      required: true,
+    }),
+    "consent-captured-at": Flags.string({
+      description:
+        "When the person gave consent, as an ISO 8601 timestamp (e.g. 2026-11-02T15:04:05Z). Not in the future",
+      required: true,
+    }),
+    "consent-source": Flags.string({
+      description:
+        "Where or how consent was captured, such as a form URL or a CRM record id (up to 500 characters)",
     }),
     from: Flags.string({
       description:
@@ -74,13 +89,26 @@ export default class CallsCreate extends AuthenticatedCommand {
       this.exit(1);
     }
 
+    const capturedAt = flags["consent-captured-at"].trim();
+    if (!capturedAt) {
+      error("--consent-captured-at cannot be empty", {
+        hint: "Pass when the person agreed to be called, e.g. --consent-captured-at 2026-11-02T15:04:05Z",
+      });
+      this.exit(1);
+    }
+    const consent: Record<string, string> = {
+      type: flags["consent-type"],
+      capturedAt,
+    };
+    if (flags["consent-source"] !== undefined) consent.source = flags["consent-source"];
+
     const metadata = parseMetadataFlags(flags.metadata);
     if (typeof metadata === "string") {
       error(metadata);
       this.exit(1);
     }
 
-    const body: Record<string, unknown> = { to, agentId };
+    const body: Record<string, unknown> = { to, agentId, consent };
     if (flags.from) body.from = flags.from.trim();
     if (flags.context !== undefined) body.context = flags.context;
     if (Object.keys(metadata).length > 0) body.metadata = metadata;

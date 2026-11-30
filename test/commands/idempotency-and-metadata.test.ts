@@ -61,11 +61,56 @@ describe("--idempotency-key", () => {
       "+15125550123",
       "--agent",
       "agent_1",
+      "--consent-type",
+      "prior_express",
+      "--consent-captured-at",
+      "2026-11-02T15:04:05Z",
       "--idempotency-key",
       "call-lead-8812",
     ]);
     expect(request().url).toBe("https://sendly.live/api/v1/calls");
     expect(request().key).toBe("call-lead-8812");
+    expect(request().body).toEqual({
+      to: "+15125550123",
+      agentId: "agent_1",
+      consent: { type: "prior_express", capturedAt: "2026-11-02T15:04:05Z" },
+    });
+  });
+
+  it("calls create sends the consent source, and refuses to place a call without consent", async () => {
+    await runCommand(CallsCreate, [
+      "--to",
+      "+15125550123",
+      "--agent",
+      "agent_1",
+      "--consent-type",
+      "prior_express_written",
+      "--consent-captured-at",
+      "2026-11-02T15:04:05Z",
+      "--consent-source",
+      "Booking form",
+    ]);
+    expect(request().body.consent).toEqual({
+      type: "prior_express_written",
+      capturedAt: "2026-11-02T15:04:05Z",
+      source: "Booking form",
+    });
+
+    mockFetch.mockClear();
+    const missing = await runCommand(CallsCreate, ["--to", "+15125550123", "--agent", "agent_1"]);
+    expect(missing.error ?? missing.exitCode).toBeTruthy();
+    const unknownType = await runCommand(CallsCreate, [
+      "--to",
+      "+15125550123",
+      "--agent",
+      "agent_1",
+      "--consent-type",
+      "implied",
+      "--consent-captured-at",
+      "2026-11-02T15:04:05Z",
+    ]);
+    expect(unknownType.error ?? unknownType.exitCode).toBeTruthy();
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("short-codes submit sends it", async () => {

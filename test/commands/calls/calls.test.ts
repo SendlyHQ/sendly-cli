@@ -107,12 +107,13 @@ describe("calls wire contract", () => {
     mockFetch.mockReset();
   });
 
-  it("create POSTs to, agentId, from, context and metadata with an automatic idempotency key", async () => {
+  it("create POSTs to, agentId, consent, from, context and metadata with an automatic idempotency key", async () => {
     mockFetch.mockResolvedValueOnce(ok(201, CALL));
 
     const response = await apiClient.post<Call>(CALLS_PATH, {
       to: "+15555550123",
       agentId: AGENT_ID,
+      consent: { type: "prior_express", capturedAt: "2026-11-02T15:04:05Z" },
       from: "+15555550188",
       context: "Confirm the 3pm appointment on Tuesday",
       metadata: { crmId: "lead_8812" },
@@ -126,6 +127,7 @@ describe("calls wire contract", () => {
     expect(JSON.parse(init.body)).toEqual({
       to: "+15555550123",
       agentId: AGENT_ID,
+      consent: { type: "prior_express", capturedAt: "2026-11-02T15:04:05Z" },
       from: "+15555550188",
       context: "Confirm the 3pm appointment on Tuesday",
       metadata: { crmId: "lead_8812" },

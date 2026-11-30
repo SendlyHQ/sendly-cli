@@ -1189,13 +1189,20 @@ workspace by workspace; until it is on for yours these commands return
 The agent talks on the call; you pass its id (`sendly voice agents list`).
 `--context` gives the agent extra instructions for this call only (up to 2000
 characters), and `--metadata` attaches key=value pairs (up to 20) that come
-back on every read and in every `call.*` webhook:
+back on every read and in every `call.*` webhook. Every call needs your
+attestation that the person agreed to be called by an AI agent:
+`--consent-type` (`prior_express_written` or `prior_express`) and
+`--consent-captured-at` (ISO 8601), plus an optional `--consent-source`. It is
+stored with the call; without it the API answers `400 consent_required`:
 
 ```bash
-sendly calls create --to +15125550123 --agent <agentId>
+sendly calls create --to +15125550123 --agent <agentId> \
+  --consent-type prior_express --consent-captured-at 2026-11-02T15:04:05Z
 
 # Choose the number to call from when you have more than one
 sendly calls create --to +15125550123 --agent <agentId> --from +15125550188 \
+  --consent-type prior_express_written --consent-captured-at 2026-11-02T15:04:05Z \
+  --consent-source "Booking form" \
   --context "Confirm the 3pm appointment on Tuesday" \
   --metadata crmId=lead_8812 --metadata source=cli
 ```
