@@ -1,7 +1,7 @@
 /**
  * Voice call helpers
  * Shapes, paths, formatting and error reporting shared by the `sendly calls`
- * commands (list, get, create, hangup, transfer, recording)
+ * commands (list, get, create, hangup, transfer, recording, schedule, cancel)
  */
 
 import {
@@ -17,6 +17,7 @@ import { colors, error, formatRelativeTime } from "./output.js";
 import type { VoiceAgentKind } from "./voice.js";
 
 export type CallStatus =
+  | "scheduled"
   | "ringing"
   | "active"
   | "suspended"
@@ -55,6 +56,39 @@ export interface CallTransfer {
   failureReason: CallTransferFailureReason | null;
 }
 
+export type CallSummaryStatus =
+  | "none"
+  | "pending"
+  | "ready"
+  | "failed"
+  | "skipped"
+  | (string & {});
+
+export interface CallSummary {
+  object: "call_summary";
+  callId: string;
+  status: CallSummaryStatus;
+  summary: string | null;
+  callerIntent: string | null;
+  outcome: string | null;
+  nextSteps: string[];
+  sentiment: string | null;
+  followUpAt: string | null;
+  failureReason: string | null;
+  completedAt: string | null;
+}
+
+export interface CallHandover {
+  to: string;
+  status: "dialing" | "connected" | "failed" | (string & {});
+  reason: string;
+  briefing: string;
+  failureReason: string | null;
+  acceptedBy: string | null;
+  startedAt: string;
+  connectedAt: string | null;
+}
+
 export interface Call {
   id: string;
   object: "call";
@@ -81,6 +115,28 @@ export interface Call {
   recordingStatus: CallRecordingStatus;
   metadata: Record<string, string>;
   transcript?: CallTranscriptLine[];
+  summary?: CallSummary;
+  handover?: CallHandover;
+  connect?: CallConnect;
+  scheduledAt?: string;
+}
+
+export type CallConnectType = "browser" | "phone" | (string & {});
+
+export interface CallConnect {
+  type: CallConnectType;
+  number: string | null;
+  answeredAt: string | null;
+}
+
+export interface CallJoin {
+  token: string;
+  url: string;
+  expiresAt: string;
+}
+
+export interface HumanCall extends Call {
+  join: CallJoin | null;
 }
 
 export interface CallListResponse {
@@ -102,6 +158,7 @@ export interface CallRecording {
 }
 
 export const CALL_STATUSES: readonly CallStatus[] = [
+  "scheduled",
   "ringing",
   "active",
   "suspended",
@@ -131,6 +188,54 @@ export function callTransferPath(id: string): string {
 
 export function callRecordingPath(id: string): string {
   return `${callPath(id)}/recording`;
+}
+
+export function callTokenPath(id: string): string {
+  return `${callPath(id)}/token`;
+}
+
+export function callCancelPath(id: string): string {
+  return `${callPath(id)}/cancel`;
+}
+
+export const HUMAN_CALLS_ACCESS_HINT =
+  "Click-to-call is being switched on workspace by workspace. Contact support@sendly.live to get it switched on.";
+
+export function callSummaryPath(id: string): string {
+  return `${callPath(id)}/summary`;
+}
+
+export const CALL_SUMMARIES_HINT =
+  "Call notes are in preview and switched on workspace by workspace. Contact support@sendly.live to get them switched on";
+
+export function formatCallHandover(handover: CallHandover | null | undefined): string {
+  if (!handover) return colors.dim("-");
+  switch (handover.status) {
+    case "connected":
+      return `${colors.success("connected")} to ${handover.to}`;
+    case "dialing":
+      return `${colors.warning("ringing")} ${handover.to}`;
+    case "failed":
+      return `${colors.error("not taken")} by ${handover.to}${handover.failureReason ? ` (${handover.failureReason})` : ""}`;
+    default:
+      return `${handover.status} ${handover.to}`;
+  }
+}
+
+export function summaryLines(notes: CallSummary): string[] {
+  const lines: string[] = [];
+  if (notes.summary) lines.push(notes.summary, "");
+  if (notes.callerIntent) lines.push(`${colors.dim("Caller wanted:")} ${notes.callerIntent}`);
+  if (notes.outcome) lines.push(`${colors.dim("Outcome:")} ${notes.outcome}`);
+  if (notes.sentiment) lines.push(`${colors.dim("Sentiment:")} ${notes.sentiment}`);
+  if (notes.followUpAt) {
+    lines.push(`${colors.dim("Follow up:")} ${new Date(notes.followUpAt).toLocaleString()}`);
+  }
+  if (notes.nextSteps.length > 0) {
+    lines.push("", colors.dim("Next steps:"));
+    for (const step of notes.nextSteps) lines.push(`  - ${step}`);
+  }
+  return lines;
 }
 
 export const E911_HINT =
@@ -174,6 +279,17 @@ const HANGUP_CLASS_LABELS: Record<string, string> = {
   agent_remote_hangup: "your agent ended the call",
   agent_byo_failed: "your agent could not be reached or dropped",
   agent_already_ended: "agent had already ended",
+  schedule_cancelled: "scheduled call cancelled before it rang",
+  outside_calling_hours: "outside calling hours when it was due",
+  do_not_call: "number was on the do-not-call list when it was due",
+  insufficient_credits: "not enough credits when it was due",
+  lines_busy: "every line was busy when it was due",
+  daily_call_limit: "daily calling limit reached when it was due",
+  calls_not_enabled: "calling was switched off when it was due",
+  account_suspended: "account suspended when it was due",
+  key_revoked: "the API key that scheduled it was revoked or expired",
+  member_removed: "whoever scheduled it left the workspace",
+  permission_removed: "whoever scheduled it can no longer place calls",
   ended: "ended",
 };
 
@@ -194,6 +310,8 @@ export function formatCallStatus(status: string): string {
   switch (status) {
     case "active":
       return colors.success(status);
+    case "scheduled":
+      return colors.info(status);
     case "ringing":
     case "suspended":
       return colors.warning(status);
@@ -302,7 +420,18 @@ export function reportCallsError(
   context: CallsErrorContext = {},
 ): boolean {
   const callId = context.callId ?? "<callId>";
+  if (err instanceof ApiError && err.code === "call_summaries_not_enabled") {
+    error(err.message, { code: err.code, hint: CALL_SUMMARIES_HINT });
+    return true;
+  }
   if (err instanceof NotFoundError) {
+    if (err.body?.error === "human_calls_not_enabled") {
+      error(err.message, {
+        code: "human_calls_not_enabled",
+        hint: HUMAN_CALLS_ACCESS_HINT,
+      });
+      return true;
+    }
     if (/voice is not enabled/i.test(err.message)) {
       error(err.message, { code: "voice_not_enabled", hint: VOICE_ACCESS_HINT });
       return true;
@@ -456,6 +585,39 @@ export function reportCallsError(
       error(err.message, {
         code,
         hint: `A call allows one transfer at a time and 3 attempts in all. See how it went with \`sendly calls get ${callId}\``,
+      });
+      return true;
+    case "do_not_call":
+      error(err.message, {
+        code,
+        hint: "The number is on your do-not-call list. Remove it there only if the person asked to be called again",
+      });
+      return true;
+    case "outside_calling_hours":
+      error(err.message, {
+        code,
+        hint:
+          typeof err.body?.retryAt === "string"
+            ? `Try again after ${err.body.retryAt}`
+            : "Calls can only be placed between 8am and 9pm in the recipient's local time",
+      });
+      return true;
+    case "call_not_joinable":
+      error(err.message, {
+        code,
+        hint: "Only calls placed with `sendly calls click-to-call --browser` can be joined from a browser",
+      });
+      return true;
+    case "call_not_scheduled":
+      error(err.message, {
+        code,
+        hint: `The call has already rung or ended. End a live call with \`sendly calls hangup ${callId}\`, or check it with \`sendly calls get ${callId}\``,
+      });
+      return true;
+    case "call_ended":
+      error(err.message, {
+        code,
+        hint: `Check how it went with \`sendly calls get ${callId}\``,
       });
       return true;
     case "agent_kind_unsupported":

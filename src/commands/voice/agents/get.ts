@@ -16,6 +16,7 @@ import {
   formatBackgroundAudio,
   formatTexting,
   formatTransfer,
+  formatHandover,
   reportVoiceError,
   voiceAgentPath,
   type VoiceAgent,
@@ -89,6 +90,7 @@ export default class VoiceAgentsGet extends AuthenticatedCommand {
       ["Transfers to", formatTransfer(agent)],
       ["Background audio", formatBackgroundAudio(agent)],
     );
+    if (agent.handover) rows.push(["Handover", formatHandover(agent)]);
     rows.push(
       ["Calls handled", String(agent.callsHandled ?? 0)],
       ["Average call", formatDuration(agent.avgDurationSecs)],

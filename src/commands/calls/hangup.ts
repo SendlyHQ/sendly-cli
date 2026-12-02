@@ -19,7 +19,7 @@ import {
 
 export default class CallsHangup extends AuthenticatedCommand {
   static description =
-    "End a call. A ringing call is cancelled, an active call is completed; a call that has already ended is returned unchanged";
+    "End a call. A ringing call is cancelled, an active call is completed, a scheduled call is cancelled before it rings; a call that has already ended is returned unchanged";
 
   static examples = [
     "<%= config.bin %> calls hangup 6f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f",

@@ -75,6 +75,19 @@ export default class VoiceAgentsCreate extends AuthenticatedCommand {
         "Play quiet office ambience under the call (--no-background-audio turns it off)",
       allowNo: true,
     }),
+    handover: Flags.boolean({
+      description:
+        "Preview: let the agent hand callers to a person. It puts the caller on hold, rings --handover-to, briefs them and connects the call once they press 1 or say yes; if nobody takes it, the agent offers a call back or a text (--no-handover turns it off)",
+      allowNo: true,
+    }),
+    "handover-to": Flags.string({
+      description:
+        'Preview: the person\'s number in E.164 format, US or Canada, for --handover ("" clears it)',
+    }),
+    "handover-when": Flags.string({
+      description:
+        "Preview: when the agent should hand over, in plain words, up to 1000 characters. It always hands over when a caller asks for a person",
+    }),
     kind: Flags.string({
       description:
         "Who writes the replies: sendly (default, from --instructions), custom_llm (your chat completions endpoint), sip (callers are connected to your SIP address) or websocket (call audio is streamed to your server). Your own kinds need --connection",
@@ -118,6 +131,9 @@ export default class VoiceAgentsCreate extends AuthenticatedCommand {
       sms: flags.sms,
       "transfer-to": flags["transfer-to"],
       "background-audio": flags["background-audio"],
+      handover: flags.handover,
+      "handover-to": flags["handover-to"],
+      "handover-when": flags["handover-when"],
       kind: flags.kind,
       connection,
     });

@@ -1178,7 +1178,8 @@ Place and manage phone calls handled by your AI agents. `calls list`,
 `calls:read` scope or a `sendly login` session. Calls are live data, so a test
 key lists none and gets `call_not_found` for a call or its recording. Placing
 and ending or transferring calls (`calls create`, `calls hangup`,
-`calls transfer`) needs a live API key with
+`calls transfer`, `calls click-to-call`, `calls join-token`, `calls schedule`,
+`calls cancel`) needs a live API key with
 `calls:write`, a US or Canadian number that has voice switched on and a
 registered emergency address for that number. Voice is being enabled
 workspace by workspace; until it is on for yours these commands return
@@ -1233,7 +1234,7 @@ sendly calls list --direction outbound --agent <agentId> --limit 20 --offset 20
 sendly calls list --agent-kind websocket
 ```
 
-Statuses: `ringing`, `active`, `suspended`, `completed`, `no_answer`, `busy`, `cancelled`, `declined`, `failed`.
+Statuses: `scheduled`, `ringing`, `active`, `suspended`, `completed`, `no_answer`, `busy`, `cancelled`, `declined`, `failed`.
 
 #### Inspect a Call
 
@@ -1250,8 +1251,9 @@ sendly calls get <callId>
 
 #### End a Call
 
-A ringing call is cancelled, an active call is completed, and a call that has
-already ended is returned unchanged:
+A ringing call is cancelled, an active call is completed, a scheduled call is
+cancelled before it rings, and a call that has already ended is returned
+unchanged:
 
 ```bash
 sendly calls hangup <callId>
@@ -1284,6 +1286,74 @@ call_not_active` means the call is not in progress, `409 call_not_transferable`
 that it is not an incoming phone call, and `409 transfer_in_progress` that a
 transfer is already under way or the call has had 3 transfer attempts.
 
+#### Click-to-Call
+
+Places a call that you take yourself instead of an AI agent. With `--ring`,
+Sendly rings your phone first and dials `--to` once you pick up. With
+`--browser`, you get a join token and URL for the Sendly calling client in
+your own web app, valid for ten minutes. Calls can only be placed between 8am
+and 9pm in the recipient's local time, never to a number on your do-not-call
+list, and are charged at the phone call rate. With `--ring` the call uses two
+lines, so it costs twice the rate from the moment the lead answers, and counts
+as two lines and twice its minutes toward the daily limit. Click-to-call is switched on
+workspace by workspace; until then it exits with `404 human_calls_not_enabled`.
+
+```bash
+# Ring your phone first, then the lead
+sendly calls click-to-call --to +15125550142 --ring +15125550199
+
+# Join from a browser instead, with a name, a from number and recording on
+sendly calls click-to-call --to +15125550142 --browser --name "Dana" \
+  --from +15555550188 --record
+
+# A new join token if the browser didn't join before the token expired
+sendly calls join-token <callId>
+```
+
+`422 outside_calling_hours` names when you can try again. `409 do_not_call`
+means the number is on your do-not-call list. `join-token` exits with `409
+call_not_joinable` for a call not placed with `--browser`, and `409
+call_ended` once the call is over.
+
+#### Schedule a Call
+
+Schedules a click-to-call with `--ring` for later: at `--at` Sendly rings your
+phone first and dials `--to` once you pick up. `--at` is an ISO 8601 time with
+a time zone, 2 minutes to 30 days ahead, and both phones must be inside calling
+hours (8am to 9pm local) at that time. The call comes back `scheduled` and
+nothing is dialled until then. At that time every check runs again (calling
+hours, the do-not-call list, credits, lines and daily minutes), and so does the
+standing of whoever scheduled it: a failing check ends the call `failed` or
+`cancelled` with a hangup class naming it (`outside_calling_hours`,
+`do_not_call`, `insufficient_credits`, `lines_busy`, `daily_call_limit`,
+`calls_not_enabled`, `account_suspended`, `key_revoked` when the API key that
+scheduled it was revoked or expired, `member_removed` when its creator left the
+workspace, or `permission_removed` when their role or that key no longer allows
+`calls:write`), and it is not retried. Once it rings it costs the same as
+`click-to-call --ring`: twice the phone call rate from the moment the lead
+answers. `--remind` texts your phone a reminder from the `--from` number if it
+doesn't pick up when the call rings, charged like any SMS.
+
+```bash
+# Ring your phone at 3:30pm New York time, then the lead
+sendly calls schedule --to +15125550142 --ring +15125550199 \
+  --at 2026-12-03T15:30:00-05:00
+
+# With a text reminder if you miss it, a name and a from number
+sendly calls schedule --to +15125550142 --ring +15125550199 \
+  --at 2026-12-03T20:30:00Z --remind --name "Dana" --from +15555550188
+
+# See what's coming up, and cancel one before it rings
+sendly calls list --status scheduled
+sendly calls cancel <callId>
+```
+
+`400 invalid_request` means `--at` has no time zone or is not 2 minutes to 30
+days ahead, and `422 outside_calling_hours` names when you can try again.
+Cancelling a call twice returns it unchanged; `cancel` exits with `409
+call_not_scheduled` once the call has rung or ended (end a live call with
+`sendly calls hangup`).
+
 #### Download a Recording
 
 Prints the recording status and, once it is `ready`, a signed download URL that
@@ -1293,12 +1363,33 @@ is valid for 5 minutes. Run it again for a fresh URL:
 sendly calls recording <callId>
 ```
 
+#### Call Notes (preview)
+
+While call notes are on, Sendly writes notes after each answered agent call: a
+summary, what the caller wanted, the outcome, next steps, sentiment and any
+follow-up time. Writing them costs nothing, and the `call.summarized` webhook
+fires when they are ready. Calls a person answered have no transcript, so they
+get no notes.
+
+```bash
+# Show or switch the setting (switching needs a live key with calls:write)
+sendly voice call-summaries
+sendly voice call-summaries --on
+
+# Read a call's notes
+sendly calls summary <callId>
+```
+
+Until the preview is on for your workspace, both commands return
+`call_summaries_not_enabled`.
+
 ### Voice Commands
 
 Configure what phone calls depend on: which of your numbers answer calls and
 how, each number's emergency address, and the AI agents that talk on calls.
 The read commands (`voice numbers list`, `voice numbers get`,
-`voice agents list`, `voice agents get` and `voice voices`) work with any API
+`voice numbers forwarding get`, `voice agents list`, `voice agents get` and
+`voice voices`) work with any API
 key that has the `calls:read` scope (test keys included) or a `sendly login`
 session. Changing anything needs a live API key with `calls:write`; in a team
 workspace, changing a number or managing agents also needs the owner or admin
@@ -1338,6 +1429,37 @@ switch voice on by themselves, so `--enable` is optional with them, and
 `--mode none`, rings the team, and `--disable` switches voice off whatever
 `--mode` says. `--mode agent` needs an agent that is switched on
 (`409 agent_disabled` otherwise).
+
+#### Forward a Number's Calls
+
+Ring another US or Canadian phone, such as your mobile, when someone calls
+the number. When nobody answers, the caller can leave a voicemail (recorded
+and transcribed onto the call) and get a text back from the number. Call
+forwarding is switched on workspace by workspace; until it is on for yours
+these commands return `forwarding_not_enabled`.
+
+```bash
+# Forward calls; voicemail is on and the missed-call text is off by default
+sendly voice numbers forwarding set +15125550188 --to +15125550199
+
+# Ring for 20 seconds, then take a voicemail and text the caller back
+sendly voice numbers forwarding set +15125550188 --to +15125550199 \
+  --ring-timeout 20 --missed-call-text
+
+# See the settings, or stop forwarding (calls ring the team again)
+sendly voice numbers forwarding get +15125550188
+sendly voice numbers forwarding remove +15125550188
+```
+
+Saving turns forwarding on straight away and replaces the settings as a whole,
+so flags you leave out go back to their defaults: `--ring-timeout 25`,
+`--caller-id caller` (the caller's number, where the carrier network allows
+it; `number` shows your Sendly number), voicemail on with a greeting that
+names your business, and no missed-call text. `--greeting` (up to 500
+characters) and `--text` (up to 320) replace the defaults. The missed-call
+text goes out only when the number can send texts and the caller has not
+opted out, and costs normal SMS credits. Each forwarded minute costs the
+inbound rate plus the outbound rate.
 
 #### Register an Emergency Address
 
@@ -1481,6 +1603,60 @@ transfers off. `--background-audio` plays quiet office ambience under the call. 
 number cannot be deleted (`409 agent_in_use`, which lists the numbers): point
 those numbers at another agent or back to the team first with
 `sendly voice numbers update <number> --mode ring_dashboard`.
+
+#### Hand Callers to a Person (preview)
+
+Give an agent a handover and it can put the caller on hold, ring a person,
+brief them, and connect the call once they press 1 or say yes. If nobody takes
+it, the agent goes back to the caller and offers a call back or a text. A
+connected handover fires the `call.transferred` webhook. The agent always hands
+over when a caller asks for a person; `--handover-when` adds your own cases.
+
+```bash
+sendly voice agents update <agentId> --handover --handover-to +15125550142 \
+  --handover-when "The caller wants to cancel or asks about billing"
+
+# Switch it off
+sendly voice agents update <agentId> --no-handover
+```
+
+Until the preview is on for your workspace, these flags return
+`403 handover_not_enabled`.
+
+### Embed Commands
+
+Create a short-lived session that shows Sendly components inside your own app,
+in an iframe on the origins you list. The command prints a ready-to-frame URL
+for each component:
+
+```bash
+# A conversation with one contact, framed on your CRM
+sendly embed sessions create --component conversation \
+  --contact +15555550123 --origin https://crm.example.com
+
+# An inbox and the verification status card, valid for 30 minutes
+sendly embed sessions create --component inbox,verification-status \
+  --origin https://crm.example.com --expires-in 30
+
+# Your colors, dark mode, no composer
+sendly embed sessions create --component inbox --origin https://crm.example.com \
+  --accent '#2563eb' --appearance dark --read-only
+
+# With an enterprise master key, for a workspace the enterprise owns
+sendly embed sessions create --component inbox --origin https://crm.example.com \
+  --workspace <workspaceId>
+```
+
+Components are `conversation` (needs `--contact`), `inbox`,
+`verification-status` and `call-button` (shown disabled until calling from an
+embed is available). Origins are https, scheme and host only, up to 5. The token
+works for one workspace and these components until it expires (15 minutes by
+default, `--expires-in` up to 60) and never reveals your API key. Create a new
+session for each page view. Needs a key with `sms:read` and `sms:send`. While
+embedded components are off for your account the command answers
+`404 embed_not_enabled`; an origin outside the workspace's allowed list
+(dashboard, Settings, Embed) answers `422 origin_not_allowed`. `--json` prints
+the whole session, including `token` and `urls`.
 
 ### Link Commands (URL Shortening)
 
@@ -1866,6 +2042,13 @@ sendly enterprise provision --name "Acme Corp" --inherit-from 3d1f8a2b-6c4e-4f7a
 
 # Or up to 100 from a JSON file
 sendly enterprise provision --bulk workspaces.json --credits-from 7a9c2e4f-1b3d-4c5e-8f0a-6b8d0f2a4c6e
+
+# Add an agent in one request (preview): workspace, opt-in page, toll-free number,
+# verification, and optionally an invitation and an API key. Leaving out
+# --toll-free-number buys a toll-free number, which costs money.
+sendly enterprise agents onboard --external-id crm-agent-42 --name "Ada Lovelace Insurance" \
+  --business ./business.json --invite-email ada@adainsurance.example --create-key --key-type live
+sendly enterprise agents get onb_0123456789abcdef0123456789abcdef
 
 # Credits and quotas
 sendly enterprise credits 3d1f8a2b-6c4e-4f7a-9b0d-2e5c7a9f1b3d

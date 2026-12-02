@@ -48,11 +48,13 @@ import {
   VOICE_MODES,
   VOICE_NUMBERS_PATH,
   VOICE_VOICES_PATH,
+  FORWARDING_CALLER_IDS,
   agentTestLines,
   apiErrorCode,
   buildAgentBody,
   buildAgentTestBody,
   buildEmergencyAddressBody,
+  buildForwardingBody,
   buildNumberUpdateBody,
   canPlaceCalls,
   connectionRows,
@@ -65,6 +67,8 @@ import {
   formatTexting,
   formatTransfer,
   formatVoiceMode,
+  forwardingRows,
+  describeAnswering,
   needsEmergencyAddress,
   parseConnectionFlag,
   reportVoiceError,
@@ -72,11 +76,13 @@ import {
   voiceAgentPath,
   voiceAgentTestPath,
   voiceNumberEmergencyAddressPath,
+  voiceNumberForwardingPath,
   voiceNumberPath,
   type DeletedVoiceAgent,
   type Voice,
   type VoiceAgent,
   type VoiceAgentTest,
+  type VoiceForwarding,
   type VoiceListResponse,
   type VoiceNumber,
 } from "../../../src/lib/voice.js";
@@ -88,6 +94,9 @@ import VoiceAgentsDelete from "../../../src/commands/voice/agents/delete.js";
 import VoiceAgentsGet from "../../../src/commands/voice/agents/get.js";
 import VoiceAgentsList from "../../../src/commands/voice/agents/list.js";
 import VoiceAgentsTest from "../../../src/commands/voice/agents/test.js";
+import VoiceNumbersForwardingGet from "../../../src/commands/voice/numbers/forwarding/get.js";
+import VoiceNumbersForwardingSet from "../../../src/commands/voice/numbers/forwarding/set.js";
+import VoiceNumbersForwardingRemove from "../../../src/commands/voice/numbers/forwarding/remove.js";
 
 function ok(status: number, body: unknown) {
   return {
@@ -1222,5 +1231,187 @@ describe("voice agents test", () => {
     const off = await runCommand(VoiceAgentsTest, [AGENT_ID]);
     expect(off.exitCode).toBe(1);
     expect(JSON.parse(off.stderr).hint).toContain("support@sendly.live");
+  });
+});
+
+describe("voice numbers forwarding", () => {
+  const FORWARDING: VoiceForwarding = {
+    object: "voice_forwarding",
+    numberId: NUMBER_ID,
+    phoneNumber: "+15555550188",
+    active: true,
+    forwardTo: "+15555550199",
+    ringTimeoutSecs: 25,
+    callerId: "caller",
+    voicemail: { enabled: true, greeting: null },
+    missedCallText: { enabled: false, body: null },
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+  };
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    setOutputFormat("human");
+  });
+
+  afterEach(() => {
+    setOutputFormat("human");
+  });
+
+  it("get reads the number's forwarding path and prints where calls go", async () => {
+    mockFetch.mockResolvedValueOnce(respond(200, FORWARDING));
+
+    const run = await runCommand(VoiceNumbersForwardingGet, ["+15555550188"]);
+
+    expect(run.exitCode).toBeUndefined();
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe("https://sendly.live/api/v1/voice/numbers/%2B15555550188/forwarding");
+    expect(init.method).toBe("GET");
+    expect(voiceNumberForwardingPath("a/b")).toBe("/api/v1/voice/numbers/a%2Fb/forwarding");
+    expect(run.stdout).toContain("+15555550199");
+    expect(run.stdout).toContain("25 seconds");
+    expect(run.stdout).toMatch(/default greeting/);
+  });
+
+  it("set PUTs only --to when nothing else is passed, with no idempotency key", async () => {
+    mockFetch.mockResolvedValueOnce(respond(200, FORWARDING));
+
+    const run = await runCommand(VoiceNumbersForwardingSet, ["+15555550188", "--to", "+15555550199"]);
+
+    expect(run.exitCode).toBeUndefined();
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe("https://sendly.live/api/v1/voice/numbers/%2B15555550188/forwarding");
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body)).toEqual({ forwardTo: "+15555550199" });
+    expect(init.headers).not.toHaveProperty("Idempotency-Key");
+    expect(run.stdout).toContain("Call forwarding saved");
+  });
+
+  it("set sends every setting it was given", async () => {
+    mockFetch.mockResolvedValueOnce(respond(200, FORWARDING));
+
+    await runCommand(VoiceNumbersForwardingSet, [
+      NUMBER_ID,
+      "--to",
+      " +15555550199 ",
+      "--ring-timeout",
+      "20",
+      "--caller-id",
+      "number",
+      "--no-voicemail",
+      "--missed-call-text",
+      "--text",
+      "Acme: sorry we missed you. Reply STOP to opt out.",
+    ]);
+
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({
+      forwardTo: "+15555550199",
+      ringTimeoutSecs: 20,
+      callerId: "number",
+      voicemail: { enabled: false },
+      missedCallText: { enabled: true, body: "Acme: sorry we missed you. Reply STOP to opt out." },
+    });
+  });
+
+  it("builds the body from exactly the flags passed, and an empty greeting or text means the default", () => {
+    expect(buildForwardingBody({ to: "+15555550199" })).toEqual({ forwardTo: "+15555550199" });
+    expect(buildForwardingBody({ to: "+15555550199", greeting: " ", text: "" })).toEqual({
+      forwardTo: "+15555550199",
+      voicemail: { greeting: null },
+      missedCallText: { body: null },
+    });
+    expect(buildForwardingBody({ to: " " })).toMatch(/--to/);
+    expect(buildForwardingBody({ to: "+15555550199", "ring-timeout": 9 })).toMatch(/10 to 60/);
+    expect(buildForwardingBody({ to: "+15555550199", "ring-timeout": 61 })).toMatch(/10 to 60/);
+    expect(buildForwardingBody({ to: "+15555550199", greeting: "x".repeat(501) })).toMatch(/500/);
+    expect(buildForwardingBody({ to: "+15555550199", text: "x".repeat(320) })).toEqual({
+      forwardTo: "+15555550199",
+      missedCallText: { body: "x".repeat(320) },
+    });
+    expect(buildForwardingBody({ to: "+15555550199", text: "x".repeat(321) })).toMatch(/320/);
+  });
+
+  it("refuses a bad flag before calling the API", async () => {
+    const run = await runCommand(VoiceNumbersForwardingSet, ["+15555550188", "--to", "+15555550199", "--ring-timeout", "90"]);
+
+    expect(run.exitCode).toBe(1);
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(run.stderr).toMatch(/10 to 60/);
+  });
+
+  it("set requires --to, offers caller or number for --caller-id and lets voicemail and the text be turned off", () => {
+    const flags = VoiceNumbersForwardingSet.flags;
+    expect(flags.to.required).toBe(true);
+    expect(flags["caller-id"].options).toEqual([...FORWARDING_CALLER_IDS]);
+    expect(FORWARDING_CALLER_IDS).toEqual(["caller", "number"]);
+    expect(flags.voicemail.allowNo).toBe(true);
+    expect(flags["missed-call-text"].allowNo).toBe(true);
+    expect(VoiceNumbersForwardingRemove.flags.yes).toBeDefined();
+  });
+
+  it("remove sends DELETE and prints who answers now", async () => {
+    mockFetch.mockResolvedValueOnce(
+      respond(200, { ...NUMBER, voiceMode: "ring_dashboard", agentId: null }),
+    );
+
+    const run = await runCommand(VoiceNumbersForwardingRemove, ["+15555550188", "--yes"]);
+
+    expect(run.exitCode).toBeUndefined();
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe("https://sendly.live/api/v1/voice/numbers/%2B15555550188/forwarding");
+    expect(init.method).toBe("DELETE");
+    expect(run.stdout).toContain("Call forwarding removed");
+    expect(run.stdout).toContain("ringing in the dashboard");
+  });
+
+  it("prints the forwarding as JSON with --json", async () => {
+    setOutputFormat("json");
+    mockFetch.mockResolvedValueOnce(respond(200, FORWARDING));
+    const run = await runCommand(VoiceNumbersForwardingSet, ["+15555550188", "--to", "+15555550199"]);
+    expect(JSON.parse(run.stdout)).toEqual(FORWARDING);
+  });
+
+  it("explains forwarding that is off for the workspace, missing, or pointed at a bad phone", async () => {
+    setOutputFormat("json");
+    mockFetch.mockResolvedValueOnce(
+      respond(404, { error: "forwarding_not_enabled", message: "Call forwarding isn't switched on for this workspace." }),
+    );
+    const off = await runCommand(VoiceNumbersForwardingGet, ["+15555550188"]);
+    expect(off.exitCode).toBe(1);
+    expect(JSON.parse(off.stderr).code).toBe("forwarding_not_enabled");
+    expect(JSON.parse(off.stderr).hint).toContain("support@sendly.live");
+
+    mockFetch.mockResolvedValueOnce(
+      respond(404, { error: "forwarding_not_found", message: "This number has no call forwarding set up." }),
+    );
+    const missing = await runCommand(VoiceNumbersForwardingRemove, ["+15555550188", "--yes"]);
+    expect(missing.exitCode).toBe(1);
+    expect(JSON.parse(missing.stderr).hint).toContain("sendly voice numbers forwarding set +15555550188");
+
+    mockFetch.mockResolvedValueOnce(
+      respond(400, { error: "invalid_forward_to", message: "forwardTo can't be one of your Sendly numbers." }),
+    );
+    const bad = await runCommand(VoiceNumbersForwardingSet, ["+15555550188", "--to", "+15555550188"]);
+    expect(bad.exitCode).toBe(1);
+    expect(JSON.parse(bad.stderr).code).toBe("invalid_forward_to");
+    expect(JSON.parse(bad.stderr).hint).toContain("US or Canadian");
+
+    mockFetch.mockResolvedValueOnce(
+      respond(403, { error: "forbidden", message: "Your role can't change this." }),
+    );
+    const forbidden = await runCommand(VoiceNumbersForwardingSet, ["+15555550188", "--to", "+15555550199"]);
+    expect(forbidden.exitCode).toBe(1);
+    expect(JSON.parse(forbidden.stderr).hint).toContain("call forwarding");
+  });
+
+  it("labels a forwarded number and lists the settings in plain words", () => {
+    expect(formatVoiceMode("forward", true)).toContain("forwarded");
+    expect(describeAnswering({ ...NUMBER, voiceMode: "forward" })).toContain("forwarded to another phone");
+    const rows = Object.fromEntries(
+      forwardingRows({ ...FORWARDING, callerId: "number", missedCallText: { enabled: true, body: "Hi" } }),
+    );
+    expect(rows["Caller ID"]).toBe("your Sendly number");
+    expect(rows["Missed-call text"]).toContain("your text");
+    expect(Object.fromEntries(forwardingRows({ ...FORWARDING, active: false })).Forwarding).toContain("not in use");
   });
 });

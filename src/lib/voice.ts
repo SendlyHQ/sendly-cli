@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { reportCallsError } from "./calls.js";
 import { colors, error, isJsonMode } from "./output.js";
 
-export type VoiceMode = "none" | "ring_dashboard" | "agent";
+export type VoiceMode = "none" | "ring_dashboard" | "agent" | "forward";
 
 export interface EmergencyAddress {
   street: string;
@@ -53,6 +53,17 @@ export interface VoiceAgentTools {
   sendSms: boolean;
   transferTo: string | null;
   backgroundAudio?: boolean;
+}
+
+export interface VoiceAgentHandover {
+  enabled: boolean;
+  number: string | null;
+  whenToHandOver: string;
+}
+
+export interface VoiceCallSummarySettings {
+  object: "voice_call_summary_settings";
+  enabled: boolean;
 }
 
 export type VoiceAgentKind =
@@ -110,6 +121,7 @@ export interface VoiceAgent {
   greeting: string;
   instructions: string;
   tools: VoiceAgentTools;
+  handover?: VoiceAgentHandover;
   canSendSms: boolean;
   callsHandled: number;
   avgDurationSecs: number;
@@ -162,7 +174,28 @@ export interface VoiceAgentTest {
   steps: VoiceAgentTestStep[];
 }
 
+export interface VoiceForwarding {
+  object: "voice_forwarding";
+  numberId: string;
+  phoneNumber: string;
+  active: boolean;
+  forwardTo: string;
+  ringTimeoutSecs: number;
+  callerId: "caller" | "number" | (string & {});
+  voicemail: { enabled: boolean; greeting: string | null };
+  missedCallText: { enabled: boolean; body: string | null };
+  createdAt: string;
+  updatedAt: string;
+}
+
 export const VOICE_MODES: readonly VoiceMode[] = ["none", "ring_dashboard", "agent"];
+
+export const FORWARDING_CALLER_IDS = ["caller", "number"] as const;
+
+export const FORWARD_RING_TIMEOUT_MIN_SECS = 10;
+export const FORWARD_RING_TIMEOUT_MAX_SECS = 60;
+export const VOICEMAIL_GREETING_MAX = 500;
+export const MISSED_CALL_TEXT_MAX = 320;
 
 export const VOICE_AGENT_KINDS = ["sendly", "custom_llm", "sip", "websocket"] as const;
 
@@ -171,6 +204,7 @@ export const VOICE_AGENT_TEST_KINDS = ["custom_llm", "sip", "websocket"] as cons
 export const VOICE_NUMBERS_PATH = "/api/v1/voice/numbers";
 export const VOICE_AGENTS_PATH = "/api/v1/voice/agents";
 export const VOICE_VOICES_PATH = "/api/v1/voice/voices";
+export const VOICE_CALL_SUMMARIES_PATH = "/api/v1/voice/call-summaries";
 
 export const EMERGENCY_ADDRESS_COUNTRIES = new Set(["US", "CA"]);
 
@@ -180,6 +214,10 @@ export function voiceNumberPath(number: string): string {
 
 export function voiceNumberEmergencyAddressPath(number: string): string {
   return `${voiceNumberPath(number)}/emergency-address`;
+}
+
+export function voiceNumberForwardingPath(number: string): string {
+  return `${voiceNumberPath(number)}/forwarding`;
 }
 
 export function voiceAgentPath(id: string): string {
@@ -206,6 +244,92 @@ export function buildNumberUpdateBody(
   if (flags.mode !== undefined) body.voiceMode = flags.mode;
   if (flags.agent !== undefined) body.agentId = flags.agent.trim() || null;
   return body;
+}
+
+export interface ForwardingFlags {
+  to: string;
+  "ring-timeout"?: number;
+  "caller-id"?: string;
+  voicemail?: boolean;
+  greeting?: string;
+  "missed-call-text"?: boolean;
+  text?: string;
+}
+
+export function buildForwardingBody(
+  flags: ForwardingFlags,
+): Record<string, unknown> | string {
+  const forwardTo = (flags.to ?? "").trim();
+  if (!forwardTo) return "--to cannot be empty";
+  const body: Record<string, unknown> = { forwardTo };
+
+  const timeout = flags["ring-timeout"];
+  if (timeout !== undefined) {
+    if (
+      !Number.isInteger(timeout) ||
+      timeout < FORWARD_RING_TIMEOUT_MIN_SECS ||
+      timeout > FORWARD_RING_TIMEOUT_MAX_SECS
+    ) {
+      return `--ring-timeout must be a whole number of seconds from ${FORWARD_RING_TIMEOUT_MIN_SECS} to ${FORWARD_RING_TIMEOUT_MAX_SECS}`;
+    }
+    body.ringTimeoutSecs = timeout;
+  }
+  if (flags["caller-id"] !== undefined) body.callerId = flags["caller-id"];
+
+  const voicemail: Record<string, unknown> = {};
+  if (flags.voicemail !== undefined) voicemail.enabled = flags.voicemail;
+  if (flags.greeting !== undefined) {
+    const greeting = flags.greeting.trim();
+    if (greeting.length > VOICEMAIL_GREETING_MAX) {
+      return `--greeting must be ${VOICEMAIL_GREETING_MAX} characters or fewer`;
+    }
+    voicemail.greeting = greeting || null;
+  }
+  if (Object.keys(voicemail).length > 0) body.voicemail = voicemail;
+
+  const missedCallText: Record<string, unknown> = {};
+  if (flags["missed-call-text"] !== undefined) {
+    missedCallText.enabled = flags["missed-call-text"];
+  }
+  if (flags.text !== undefined) {
+    const text = flags.text.trim();
+    if (text.length > MISSED_CALL_TEXT_MAX) {
+      return `--text must be ${MISSED_CALL_TEXT_MAX} characters or fewer`;
+    }
+    missedCallText.body = text || null;
+  }
+  if (Object.keys(missedCallText).length > 0) body.missedCallText = missedCallText;
+
+  return body;
+}
+
+export function forwardingRows(fwd: VoiceForwarding): Array<[string, string]> {
+  return [
+    ["Number", colors.code(fwd.phoneNumber)],
+    ["Forwarding", fwd.active ? colors.success("on") : colors.dim("saved, not in use")],
+    ["Rings", colors.code(fwd.forwardTo)],
+    ["Ring time", `${fwd.ringTimeoutSecs} seconds`],
+    [
+      "Caller ID",
+      fwd.callerId === "number"
+        ? "your Sendly number"
+        : fwd.callerId === "caller"
+          ? "the caller's number, where allowed"
+          : String(fwd.callerId),
+    ],
+    [
+      "Voicemail",
+      fwd.voicemail?.enabled
+        ? `${colors.success("on")} ${colors.dim(fwd.voicemail.greeting ? "(your greeting)" : "(default greeting)")}`
+        : colors.dim("off"),
+    ],
+    [
+      "Missed-call text",
+      fwd.missedCallText?.enabled
+        ? `${colors.success("on")} ${colors.dim(fwd.missedCallText.body ? "(your text)" : "(default text)")}`
+        : colors.dim("off"),
+    ],
+  ];
 }
 
 export interface EmergencyAddressFlags {
@@ -247,6 +371,9 @@ export interface AgentFlags {
   kind?: string;
   connection?: Record<string, unknown>;
   "rotate-signing-secret"?: boolean;
+  handover?: boolean;
+  "handover-to"?: string;
+  "handover-when"?: string;
 }
 
 export function buildAgentBody(flags: AgentFlags): Record<string, unknown> {
@@ -271,7 +398,23 @@ export function buildAgentBody(flags: AgentFlags): Record<string, unknown> {
   if (flags.kind !== undefined) body.kind = flags.kind;
   if (flags.connection !== undefined) body.connection = flags.connection;
   if (flags["rotate-signing-secret"]) body.rotateSigningSecret = true;
+  const handover: Record<string, unknown> = {};
+  if (flags.handover !== undefined) handover.enabled = flags.handover;
+  if (flags["handover-to"] !== undefined) {
+    const to = flags["handover-to"].trim();
+    handover.number = to === "" ? null : to;
+  }
+  if (flags["handover-when"] !== undefined) {
+    handover.whenToHandOver = flags["handover-when"];
+  }
+  if (Object.keys(handover).length > 0) body.handover = handover;
   return body;
+}
+
+export function formatHandover(agent: Pick<VoiceAgent, "handover">): string {
+  const handover = agent.handover;
+  if (!handover || !handover.enabled) return colors.dim("off");
+  return handover.number ? `on, to ${handover.number}` : colors.warning("on, but no number set");
 }
 
 export interface AgentTestFlags {
@@ -430,6 +573,7 @@ export function formatVoiceMode(mode: string, voiceEnabled: boolean): string {
   if (!voiceEnabled || mode === "none") return colors.dim("off");
   if (mode === "agent") return colors.success("AI agent");
   if (mode === "ring_dashboard") return colors.success("team");
+  if (mode === "forward") return colors.success("forwarded");
   return mode;
 }
 
@@ -442,6 +586,9 @@ export function describeAnswering(number: VoiceNumber): string {
   }
   if (number.voiceMode === "ring_dashboard") {
     return "your team, ringing in the dashboard";
+  }
+  if (number.voiceMode === "forward") {
+    return `forwarded to another phone ${colors.dim(`(sendly voice numbers forwarding get ${number.phoneNumber})`)}`;
   }
   return number.voiceMode;
 }
@@ -540,6 +687,9 @@ export interface VoiceErrorContext {
 export const NUMBER_ROLE_HINT =
   "Changing a number's voice settings needs the owner or admin role in this workspace";
 
+export const FORWARDING_ROLE_HINT =
+  "Changing a number's call forwarding needs the owner or admin role in this workspace";
+
 export const AGENT_ROLE_HINT =
   "Managing agents needs the owner or admin role in this workspace, because each agent holds its own sending key";
 
@@ -574,6 +724,12 @@ export function reportVoiceError(
       error(err.message, {
         code,
         hint: `Switch the agent on first: sendly voice agents update ${context.agentId ?? "<agentId>"} --enable`,
+      });
+      return true;
+    case "handover_not_enabled":
+      error(err.message, {
+        code,
+        hint: "Handover to a person is in preview and switched on workspace by workspace. Contact support@sendly.live to get it switched on",
       });
       return true;
     case "byo_agents_not_enabled":
@@ -633,6 +789,24 @@ export function reportVoiceError(
     }
     case "e911_not_applicable":
       error(err.message, { code });
+      return true;
+    case "forwarding_not_enabled":
+      error(err.message, {
+        code,
+        hint: "Call forwarding is switched on workspace by workspace. Contact support@sendly.live to get it switched on",
+      });
+      return true;
+    case "forwarding_not_found":
+      error(err.message, {
+        code,
+        hint: `Set it up with: sendly voice numbers forwarding set ${context.number ?? "<number>"} --to <phone>`,
+      });
+      return true;
+    case "invalid_forward_to":
+      error(err.message, {
+        code,
+        hint: "Pass a US or Canadian phone in E.164 (+15555550199) that isn't this number or another of your Sendly numbers",
+      });
       return true;
     case "voice_attach_failed":
     case "carrier_refused":

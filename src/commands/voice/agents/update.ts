@@ -37,6 +37,7 @@ export default class VoiceAgentsUpdate extends AuthenticatedCommand {
     '<%= config.bin %> voice agents update 3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b --kind websocket --connection \'{"url":"wss://agent.example.com/calls","authToken":"example-token"}\'',
     '<%= config.bin %> voice agents update 3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b --connection \'{"apiKey":null}\'',
     "<%= config.bin %> voice agents update 3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b --rotate-signing-secret",
+    '<%= config.bin %> voice agents update 3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b --handover --handover-to +15125550142 --handover-when "The caller wants to cancel"',
   ];
 
   static args = {
@@ -87,6 +88,19 @@ export default class VoiceAgentsUpdate extends AuthenticatedCommand {
       description:
         "Play quiet office ambience under the call (--no-background-audio turns it off)",
       allowNo: true,
+    }),
+    handover: Flags.boolean({
+      description:
+        "Preview: let the agent hand callers to a person. It puts the caller on hold, rings --handover-to, briefs them and connects the call once they press 1 or say yes; if nobody takes it, the agent offers a call back or a text (--no-handover turns it off)",
+      allowNo: true,
+    }),
+    "handover-to": Flags.string({
+      description:
+        'Preview: the person\'s number in E.164 format, US or Canada, for --handover ("" clears it)',
+    }),
+    "handover-when": Flags.string({
+      description:
+        "Preview: when the agent should hand over, in plain words, up to 1000 characters. It always hands over when a caller asks for a person",
     }),
     kind: Flags.string({
       description:

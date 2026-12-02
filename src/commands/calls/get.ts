@@ -12,6 +12,7 @@ import {
   callPath,
   formatCallStatus,
   formatCallTransfer,
+  formatCallHandover,
   formatDuration,
   formatHangupClass,
   formatRecordingStatus,
@@ -97,6 +98,9 @@ export default class CallsGet extends AuthenticatedCommand {
       ["To", call.to ?? colors.dim("-")],
       ["Caller name", call.callerName ?? colors.dim("-")],
       ["Callee name", call.calleeName ?? colors.dim("-")],
+      ...(call.scheduledAt
+        ? ([["Scheduled for", when(call.scheduledAt)]] as Array<[string, string]>)
+        : []),
       ["Started", when(call.startedAt)],
       ["Answered", when(call.answeredAt)],
       ["Ended", when(call.endedAt)],
@@ -113,6 +117,12 @@ export default class CallsGet extends AuthenticatedCommand {
       ["Hangup class", formatHangupClass(call.hangupClass)],
       ["Transfer", formatCallTransfer(call.transfer)],
       ["Recording", formatRecordingStatus(call.recordingStatus)],
+      ...(call.handover
+        ? [["Handover", formatCallHandover(call.handover)] as [string, string]]
+        : []),
+      ...(call.summary
+        ? [["Notes", call.summary.status] as [string, string]]
+        : []),
     ]);
 
     const metadata = call.metadata ?? {};
