@@ -109,6 +109,8 @@ export interface Call {
   creditsCharged: number;
   billing: CallBilling;
   hangupClass: string | null;
+  endReason?: string | null;
+  sipCode?: number | null;
   agentKind?: VoiceAgentKind | null;
   agentFallback?: boolean;
   transfer?: CallTransfer | null;
@@ -337,6 +339,29 @@ export function formatHangupClass(hangupClass: string | null): string {
   if (!hangupClass) return "-";
   const label = HANGUP_CLASS_LABELS[hangupClass];
   return label ? `${hangupClass} ${colors.dim(`(${label})`)}` : hangupClass;
+}
+
+const END_REASON_LABELS: Record<string, string> = {
+  completed: "answered",
+  busy: "line busy",
+  declined: "declined",
+  no_answer: "nobody answered",
+  unavailable: "phone off or out of reach",
+  invalid_number: "number could not be dialled",
+  blocked: "refused by the phone company, likely labelled as spam",
+  rejected: "refused by the phone network",
+  network_error: "the phone network failed",
+  cancelled: "cancelled before it was answered",
+  not_placed: "never rang",
+  ended: "ended",
+};
+
+export function formatEndReason(endReason: string | null | undefined, sipCode?: number | null): string {
+  if (!endReason) return "-";
+  const label = END_REASON_LABELS[endReason];
+  const text = label ? `${endReason} ${colors.dim(`(${label})`)}` : endReason;
+  const withCode = sipCode ? `${text} ${colors.dim(`SIP ${sipCode}`)}` : text;
+  return endReason === "blocked" ? colors.error(withCode) : withCode;
 }
 
 const TRANSFER_FAILURE_LABELS: Record<string, string> = {

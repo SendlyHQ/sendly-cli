@@ -15,6 +15,7 @@ import {
   formatCallHandover,
   formatDuration,
   formatHangupClass,
+  formatEndReason,
   formatRecordingStatus,
   formatTranscriptTime,
   reportCallsError,
@@ -28,7 +29,7 @@ function when(value: string | null): string {
 
 export default class CallsGet extends AuthenticatedCommand {
   static description =
-    "Show a call: status, numbers, duration, credits, hangup reason, the kind of agent that answered, any transfer, recording status and metadata (agent calls include the transcript)";
+    "Show a call: status, numbers, duration, credits, hangup reason, how it ended on the phone network, the kind of agent that answered, any transfer, recording status and metadata (agent calls include the transcript)";
 
   static examples = [
     "<%= config.bin %> calls get 6f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f",
@@ -115,6 +116,9 @@ export default class CallsGet extends AuthenticatedCommand {
       ["Credits", String(call.creditsCharged ?? 0)],
       ["Billing", call.billing],
       ["Hangup class", formatHangupClass(call.hangupClass)],
+      ...(call.endReason
+        ? ([["End reason", formatEndReason(call.endReason, call.sipCode)]] as Array<[string, string]>)
+        : []),
       ["Transfer", formatCallTransfer(call.transfer)],
       ["Recording", formatRecordingStatus(call.recordingStatus)],
       ...(call.handover

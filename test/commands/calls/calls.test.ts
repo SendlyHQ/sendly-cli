@@ -48,6 +48,7 @@ import {
   formatCallTransfer,
   formatDuration,
   formatHangupClass,
+  formatEndReason,
   formatTranscriptTime,
   parseMetadataFlags,
   reportCallsError,
@@ -524,6 +525,35 @@ describe("calls helpers", () => {
     expect(formatHangupClass("transferred")).toContain("agent transferred the caller");
     expect(formatHangupClass("voicemail")).toContain("left a message");
     expect(formatHangupClass("voicemail_unavailable")).toContain("could not take a message");
+  });
+
+  it("labels end reasons, adds the SIP code when there is one, and passes unknown ones through", () => {
+    expect(formatEndReason(null)).toBe("-");
+    expect(formatEndReason(undefined)).toBe("-");
+    expect(formatEndReason("completed")).toContain("answered");
+    const blocked = formatEndReason("blocked", 608);
+    expect(blocked).toContain("blocked");
+    expect(blocked).toContain("spam");
+    expect(blocked).toContain("SIP 608");
+    expect(formatEndReason("busy", 486)).toContain("SIP 486");
+    expect(formatEndReason("no_answer", null)).not.toContain("SIP");
+    expect(formatEndReason("something_new")).toBe("something_new");
+  });
+
+  it("get carries endReason and sipCode on a call that was not answered", async () => {
+    mockFetch.mockResolvedValueOnce(
+      ok(200, {
+        ...CALL,
+        status: "failed",
+        endedAt: "2026-09-12T14:03:30.000Z",
+        hangupClass: "destination_rejected",
+        endReason: "blocked",
+        sipCode: 608,
+      }),
+    );
+    const call = await apiClient.get<Call>(callPath(CALL_ID));
+    expect(call.endReason).toBe("blocked");
+    expect(call.sipCode).toBe(608);
   });
 
   it("labels the own-agent outcomes agent_remote_hangup and agent_byo_failed", () => {
