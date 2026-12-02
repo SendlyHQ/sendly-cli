@@ -554,8 +554,32 @@ export function reportCallsError(
       });
       return true;
     case "daily_call_limit":
+      if (err.body?.limit === "from_number") {
+        const retryAt = err.body.retryAt;
+        error(err.message, {
+          code,
+          hint:
+            typeof retryAt === "string"
+              ? `This number has placed its calls for today. Use another number with --from, or try again after ${retryAt}`
+              : "This number has placed its calls for today. Use another number with --from, or try again tomorrow",
+        });
+        return true;
+      }
       error(err.message, { code });
       return true;
+    case "rate_limit_exceeded": {
+      const limit = err.body?.limit;
+      const retryAfter = err.body?.retryAfter;
+      if (limit !== "calls_per_second" && limit !== "concurrent_dials") return false;
+      error(err.message, {
+        code,
+        hint:
+          typeof retryAfter === "number"
+            ? `Calls are going out faster than this workspace allows. Try again in ${retryAfter} second${retryAfter === 1 ? "" : "s"}`
+            : "Calls are going out faster than this workspace allows. Try again in a few seconds",
+      });
+      return true;
+    }
     case "voice_unavailable":
     case "agents_unavailable":
       error(err.message, {

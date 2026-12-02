@@ -711,6 +711,45 @@ describe("reportCallsError", () => {
     expect(JSON.stringify(out)).not.toMatch(/60 seconds/);
   });
 
+  it("names the from number's daily cap and when it opens again", async () => {
+    mockFetch.mockResolvedValueOnce(
+      fail(429, {
+        error: "daily_call_limit",
+        message: "This number has placed its calls for today.",
+        limit: "from_number",
+        retryAt: "2026-12-03T00:00:00.000Z",
+      }),
+    );
+    const err = await apiClient
+      .post(CALLS_PATH, { to: "+15555550123", agentId: AGENT_ID })
+      .catch((e: unknown) => e);
+
+    expect(reportCallsError(err)).toBe(true);
+    const out = reported();
+    expect(out.code).toBe("daily_call_limit");
+    expect(JSON.stringify(out)).toMatch(/--from/);
+    expect(JSON.stringify(out)).toMatch(/2026-12-03T00:00:00.000Z/);
+  });
+
+  it("explains the calling guardrails' rate limit with its wait", async () => {
+    mockFetch.mockResolvedValueOnce(
+      fail(429, {
+        error: "rate_limit_exceeded",
+        message: "Calls are being placed faster than this workspace allows.",
+        limit: "calls_per_second",
+        retryAfter: 1,
+      }),
+    );
+    const err = await apiClient
+      .post(CALLS_PATH, { to: "+15555550123", agentId: AGENT_ID })
+      .catch((e: unknown) => e);
+
+    expect(reportCallsError(err)).toBe(true);
+    const out = reported();
+    expect(out.code).toBe("rate_limit_exceeded");
+    expect(JSON.stringify(out)).toMatch(/Try again in 1 second\b/);
+  });
+
   it("explains each transfer refusal with its own code and a hint", async () => {
     const cases: Array<[number, string, string, RegExp]> = [
       [400, "transfer_to_required", "Pass to, or set a transfer number on the agent.", /--transfer-to/],
