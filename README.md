@@ -1648,8 +1648,8 @@ sendly embed sessions create --component inbox --origin https://crm.example.com 
 ```
 
 Components are `conversation` (needs `--contact`), `inbox`,
-`verification-status` and `call-button` (shown disabled until calling from an
-embed is available). Origins are https, scheme and host only, up to 5. The token
+`verification-status` and `call-button` (a phone that calls the contact from
+the browser). Origins are https, scheme and host only, up to 5. The token
 works for one workspace and these components until it expires (15 minutes by
 default, `--expires-in` up to 60) and never reveals your API key. Create a new
 session for each page view. Needs a key with `sms:read` and `sms:send`. While
