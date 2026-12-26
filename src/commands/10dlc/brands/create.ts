@@ -43,8 +43,8 @@ export default class TendlcBrandsCreate extends AuthenticatedCommand {
     "Register a brand for carrier review (step 1 of enabling local-number texting)";
 
   static examples = [
-    '<%= config.bin %> 10dlc brands create --legal-name "Acme Inc" --ein "12-3456789" --website https://acme.com',
-    '<%= config.bin %> 10dlc brands create --legal-name "Jane Doe" --entity-type SOLE_PROPRIETOR --email jane@example.com',
+    '<%= config.bin %> 10dlc brands create --legal-name "Acme Inc" --ein "12-3456789" --vertical TECHNOLOGY --website https://acme.com',
+    '<%= config.bin %> 10dlc brands create --legal-name "Jane Doe" --entity-type SOLE_PROPRIETOR --vertical PROFESSIONAL --mobile-phone +15555550123 --email jane@example.com',
   ];
 
   static flags = {
@@ -60,7 +60,8 @@ export default class TendlcBrandsCreate extends AuthenticatedCommand {
       default: "PRIVATE_PROFIT",
     }),
     vertical: Flags.string({
-      description: "Industry vertical (e.g. TECHNOLOGY, RETAIL)",
+      description: "Industry, required for every entity type. One of AGRICULTURE, COMMUNICATION, CONSTRUCTION, EDUCATION, ENERGY, ENTERTAINMENT, FINANCIAL, GAMBLING, GOVERNMENT, HEALTHCARE, HOSPITALITY, HUMAN_RESOURCES, INSURANCE, LEGAL, MANUFACTURING, NGO, POLITICAL, POSTAL, PROFESSIONAL, REAL_ESTATE, RETAIL, TECHNOLOGY, TRANSPORTATION",
+      required: true,
     }),
     website: Flags.string({ description: "Business website URL" }),
     email: Flags.string({ description: "Business contact email" }),

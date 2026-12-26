@@ -566,11 +566,11 @@ assigning a number need a live API key.
 #### Register a Brand
 
 ```bash
-sendly 10dlc brands create --legal-name "Acme Inc" --ein "12-3456789" --website https://acme.example
-sendly 10dlc brands create --legal-name "Jane Doe" --entity-type SOLE_PROPRIETOR --email jane@acme.example
+sendly 10dlc brands create --legal-name "Acme Inc" --ein "12-3456789" --vertical TECHNOLOGY --website https://acme.example
+sendly 10dlc brands create --legal-name "Jane Doe" --entity-type SOLE_PROPRIETOR --vertical PROFESSIONAL --mobile-phone +15555550123 --email jane@acme.example
 ```
 
-`--entity-type` defaults to `PRIVATE_PROFIT` and `--country` to `US`. Address, vertical, phone and `--verification-id` (to prefill from an existing verification) are all optional.
+`--vertical` (the business's industry) is required for every entity type, sole proprietors included: one of `AGRICULTURE`, `COMMUNICATION`, `CONSTRUCTION`, `EDUCATION`, `ENERGY`, `ENTERTAINMENT`, `FINANCIAL`, `GAMBLING`, `GOVERNMENT`, `HEALTHCARE`, `HOSPITALITY`, `HUMAN_RESOURCES`, `INSURANCE`, `LEGAL`, `MANUFACTURING`, `NGO`, `POLITICAL`, `POSTAL`, `PROFESSIONAL`, `REAL_ESTATE`, `RETAIL`, `TECHNOLOGY`, `TRANSPORTATION`. Sole proprietors also need `--mobile-phone`. `--entity-type` defaults to `PRIVATE_PROFIT` and `--country` to `US`. Address, phone and `--verification-id` (to prefill from an existing verification) are optional.
 
 #### Check Brand Status
 
